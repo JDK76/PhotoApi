@@ -1,0 +1,5 @@
+@PhotoApi_HostAddress = http://localhost:5083
+
+GET {{PhotoApi_HostAddress}}/api/Camera%20Roll/image123.jpg
+
+###
