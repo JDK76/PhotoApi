@@ -1,7 +1,11 @@
+using ImageMagick;
 using PhotoApi.Options;
 using PhotoApi.Services;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// Resizing must not spill ImageMagick's pixel cache to disk.
+ResourceLimits.Disk = 0;
 
 // Add services to the container.
 
