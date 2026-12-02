@@ -10,13 +10,13 @@ namespace PhotoApi.Controllers;
 [Route("api")]
 public class PhotosController(PhotoCache photoCache, ILogger<PhotosController> logger) : ControllerBase
 {
-    private const long MaxResizePixels = 100_000_000;
+    private const long MaxProcessingPixels = 100_000_000;
 
-    /// <summary>Serves a photo by its OneDrive path, e.g. GET /api/Camera Roll/image123.jpg?width=800.</summary>
+    /// <summary>Serves a metadata-free photo by its OneDrive path, e.g. GET /api/Camera Roll/image123.jpg?width=800.</summary>
     /// <param name="path">The photo path relative to the OneDrive root.</param>
-    /// <param name="width">Optional width in pixels (1-8192). Preserves aspect ratio and EXIF orientation.
-    /// Resized responses are generated in memory, never cached, and retain the decoded image format.
-    /// Only originals are stored in the photo cache. Formats without a supported decoder return 415.</param>
+    /// <param name="width">Optional width in pixels (1-8192). Preserves aspect ratio and applies EXIF orientation before stripping metadata.
+    /// All responses are re-encoded in memory with metadata removed, even when width is omitted, and are never saved to disk.
+    /// Only untouched originals are stored in the photo cache. HTTP caching policy is not overridden. Unsupported image formats return 415.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
     [HttpGet("{**path}")]
     [ProducesResponseType(StatusCodes.Status200OK)]
@@ -29,11 +29,6 @@ public class PhotosController(PhotoCache photoCache, ILogger<PhotosController> l
     [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
     public async Task<IActionResult> Get(string? path, CancellationToken cancellationToken, [FromQuery, Range(1, 8192)] int? width = null)
     {
-        if (width.HasValue)
-        {
-            Response.Headers.CacheControl = "no-store";
-        }
-
         if (!photoCache.TryResolve(path, out var photo, out var error))
         {
             return Problem(error, statusCode: StatusCodes.Status400BadRequest);
@@ -57,11 +52,6 @@ public class PhotosController(PhotoCache photoCache, ILogger<PhotosController> l
             return Problem("Unable to authenticate with OneDrive. Check the server logs.", statusCode: StatusCodes.Status503ServiceUnavailable);
         }
 
-        if (!width.HasValue)
-        {
-            return PhysicalFile(photo.FullPath, photo.ContentType, enableRangeProcessing: true);
-        }
-
         var format = Path.GetExtension(photo.FullPath).ToLowerInvariant() switch
         {
             ".jpg" or ".jpeg" => MagickFormat.Jpeg,
@@ -75,7 +65,7 @@ public class PhotosController(PhotoCache photoCache, ILogger<PhotosController> l
         };
         if (format == MagickFormat.Unknown)
         {
-            return Problem("Resizing this image format is not supported.", statusCode: StatusCodes.Status415UnsupportedMediaType);
+            return Problem("Metadata removal for this image format is not supported.", statusCode: StatusCodes.Status415UnsupportedMediaType);
         }
 
         try
@@ -84,9 +74,9 @@ public class PhotosController(PhotoCache photoCache, ILogger<PhotosController> l
             using var images = new MagickImageCollection();
             await images.PingAsync(input, new MagickReadSettings { Format = format }, cancellationToken);
             var sourcePixels = images.Sum(image => (double)Math.Max(image.Width, image.Page.Width) * Math.Max(image.Height, image.Page.Height));
-            if (sourcePixels > MaxResizePixels)
+            if (sourcePixels > MaxProcessingPixels)
             {
-                return Problem("The photo is too large to resize.", statusCode: StatusCodes.Status413PayloadTooLarge);
+                return Problem("The photo is too large to process safely.", statusCode: StatusCodes.Status413PayloadTooLarge);
             }
 
             input.Position = 0;
@@ -100,34 +90,38 @@ public class PhotosController(PhotoCache photoCache, ILogger<PhotosController> l
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 image.AutoOrient();
-                var height = Math.Max(1, Math.Round((double)image.Height * width.Value / image.Width));
-                outputPixels += width.Value * height;
-                if (outputPixels > MaxResizePixels)
+                if (width.HasValue)
                 {
-                    return Problem("The resized photo would be too large.", statusCode: StatusCodes.Status413PayloadTooLarge);
+                    var height = Math.Max(1, Math.Round((double)image.Height * width.Value / image.Width));
+                    outputPixels += width.Value * height;
+                    if (outputPixels > MaxProcessingPixels)
+                    {
+                        return Problem("The resized photo would be too large.", statusCode: StatusCodes.Status413PayloadTooLarge);
+                    }
+                    image.Resize(new MagickGeometry((uint)width.Value, (uint)height) { IgnoreAspectRatio = true });
                 }
-                image.Resize(new MagickGeometry((uint)width.Value, (uint)height) { IgnoreAspectRatio = true });
                 image.ResetPage();
+                image.Strip();
             }
 
             using var output = new MemoryStream();
             await images.WriteAsync(output, format, cancellationToken);
-            return File(output.ToArray(), photo.ContentType);
+            return File(output.ToArray(), photo.ContentType, enableRangeProcessing: !width.HasValue);
         }
         catch (MagickMissingDelegateErrorException ex)
         {
-            logger.LogWarning(ex, "Resizing is not supported for {Path}.", photo.RelativePath);
-            return Problem("Resizing this image format is not supported.", statusCode: StatusCodes.Status415UnsupportedMediaType);
+            logger.LogWarning(ex, "Metadata removal is not supported for {Path}.", photo.RelativePath);
+            return Problem("Metadata removal for this image format is not supported.", statusCode: StatusCodes.Status415UnsupportedMediaType);
         }
         catch (MagickCorruptImageErrorException ex)
         {
-            logger.LogWarning(ex, "Unable to resize invalid image {Path}.", photo.RelativePath);
-            return Problem("The photo could not be decoded for resizing.", statusCode: StatusCodes.Status422UnprocessableEntity);
+            logger.LogWarning(ex, "Unable to process invalid image {Path}.", photo.RelativePath);
+            return Problem("The photo could not be decoded for metadata removal.", statusCode: StatusCodes.Status422UnprocessableEntity);
         }
         catch (MagickResourceLimitErrorException ex)
         {
             logger.LogWarning(ex, "Image processing limits exceeded for {Path}.", photo.RelativePath);
-            return Problem("The photo is too large to resize.", statusCode: StatusCodes.Status413PayloadTooLarge);
+            return Problem("The photo is too large to process safely.", statusCode: StatusCodes.Status413PayloadTooLarge);
         }
     }
 }
