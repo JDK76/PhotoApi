@@ -3,3 +3,16 @@
 GET {{PhotoApi_HostAddress}}/api/Camera%20Roll/image123.jpg
 
 ###
+
+POST {{PhotoApi_HostAddress}}/api/photo-tokens
+Content-Type: application/json
+
+{"path":"Camera Roll/image123.jpg"}
+
+###
+
+# Replace with the token returned above.
+@PhotoToken = REPLACE_WITH_TOKEN
+GET {{PhotoApi_HostAddress}}/api/photo-tokens/{{PhotoToken}}?width=800
+
+###

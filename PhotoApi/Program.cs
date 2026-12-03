@@ -1,4 +1,5 @@
 using ImageMagick;
+using Microsoft.AspNetCore.DataProtection;
 using PhotoApi.Options;
 using PhotoApi.Services;
 
@@ -8,6 +9,13 @@ var builder = WebApplication.CreateBuilder(args);
 ResourceLimits.Disk = 0;
 
 // Add services to the container.
+
+var dataProtection = builder.Services.AddDataProtection().SetApplicationName("PhotoApi");
+var keyRingPath = builder.Configuration["DataProtection:KeyRingPath"];
+if (!string.IsNullOrWhiteSpace(keyRingPath))
+{
+    dataProtection.PersistKeysToFileSystem(new DirectoryInfo(Path.GetFullPath(keyRingPath, builder.Environment.ContentRootPath)));
+}
 
 builder.Services.AddOptions<OneDriveOptions>()
     .Bind(builder.Configuration.GetSection(OneDriveOptions.SectionName))
@@ -36,6 +44,7 @@ builder.Services.AddHttpClient<OneDriveClient>((sp, client) =>
     client.Timeout = TimeSpan.FromMinutes(5);
 });
 builder.Services.AddSingleton<PhotoCache>();
+builder.Services.AddSingleton<PhotoPathProtector>();
 
 builder.Services.AddControllers();
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi

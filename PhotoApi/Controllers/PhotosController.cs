@@ -8,9 +8,55 @@ namespace PhotoApi.Controllers;
 
 [ApiController]
 [Route("api")]
-public class PhotosController(PhotoCache photoCache, ILogger<PhotosController> logger) : ControllerBase
+public class PhotosController(PhotoCache photoCache, PhotoPathProtector pathProtector, ILogger<PhotosController> logger) : ControllerBase
 {
     private const long MaxProcessingPixels = 100_000_000;
+
+    /// <summary>
+    /// Resolves a photo path and returns a protected token for the photo.
+    /// </summary>
+    /// <param name="path">The photo path to resolve.</param>
+    /// <returns>An HTTP 200 response containing the photo token, or an HTTP 400 response if the path is invalid or cannot be encoded.</returns>
+    [HttpGet("token/{**path}")]
+    [ProducesResponseType<string>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public IActionResult GetToken(string path)
+    {
+        if (!photoCache.TryResolve(path, out var photo, out var error))
+        {
+            return Problem(error, statusCode: StatusCodes.Status400BadRequest);
+        }
+        var token = pathProtector.Protect(photo.RelativePath);
+        if (token.Length > PhotoPathProtector.MaxTokenLength)
+        {
+            return Problem("The photo path is too long to encode in a URL.", statusCode: StatusCodes.Status400BadRequest);
+        }
+        return Ok(token);
+    }
+
+    /// <summary>Serves a photo using its encrypted path token.</summary>
+    /// <param name="token">URL-safe token returned by the photo-tokens endpoint.</param>
+    /// <param name="width">Optional width in pixels (1-8192).</param>
+    /// <param name="cancellationToken">Request cancellation.</param>
+    [HttpGet("photo/{token:regex(^[[A-Za-z0-9_-]]+$)}")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status413PayloadTooLarge)]
+    [ProducesResponseType(StatusCodes.Status415UnsupportedMediaType)]
+    [ProducesResponseType(StatusCodes.Status422UnprocessableEntity)]
+    [ProducesResponseType(StatusCodes.Status502BadGateway)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
+    public async Task<IActionResult> GetByToken(string token, CancellationToken cancellationToken, [FromQuery, Range(1, 8192)] int? width = null)
+    {
+        if (!pathProtector.TryUnprotect(token, out var path))
+        {
+            logger.LogWarning("A photo request contained an invalid or unreadable path token.");
+            return Problem("The photo token is invalid or cannot be decrypted.", statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        return await Get(path, cancellationToken, width);
+    }
 
     /// <summary>Serves a metadata-free photo by its OneDrive path, e.g. GET /api/Camera Roll/image123.jpg?width=800.</summary>
     /// <param name="path">The photo path relative to the OneDrive root.</param>
