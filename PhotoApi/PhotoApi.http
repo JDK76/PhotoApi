@@ -1,18 +1,16 @@
+# Replace localhost with the server address; the first two requests require an RFC1918 client.
 @PhotoApi_HostAddress = http://localhost:5083
 
 GET {{PhotoApi_HostAddress}}/api/Camera%20Roll/image123.jpg
 
 ###
 
-POST {{PhotoApi_HostAddress}}/api/photo-tokens
-Content-Type: application/json
-
-{"path":"Camera Roll/image123.jpg"}
+GET {{PhotoApi_HostAddress}}/api/token/Camera%20Roll/image123.jpg
 
 ###
 
-# Replace with the token returned above.
+# Replace with the token returned above. This endpoint is public.
 @PhotoToken = REPLACE_WITH_TOKEN
-GET {{PhotoApi_HostAddress}}/api/photo-tokens/{{PhotoToken}}?width=800
+GET {{PhotoApi_HostAddress}}/api/photo/{{PhotoToken}}?width=800
 
 ###

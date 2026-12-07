@@ -1,6 +1,7 @@
 using ImageMagick;
 using Microsoft.AspNetCore.DataProtection;
 using PhotoApi.Options;
+using PhotoApi.Security;
 using PhotoApi.Services;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -58,6 +59,8 @@ if (app.Environment.IsDevelopment())
     app.MapOpenApi();
 }
 
+app.UseRouting();
+app.UseMiddleware<PrivateNetworkMiddleware>();
 app.UseHttpsRedirection();
 
 app.UseAuthorization();

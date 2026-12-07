@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using ImageMagick;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Identity.Client;
+using PhotoApi.Security;
 using PhotoApi.Services;
 
 namespace PhotoApi.Controllers;
@@ -35,9 +36,10 @@ public class PhotosController(PhotoCache photoCache, PhotoPathProtector pathProt
     }
 
     /// <summary>Serves a photo using its encrypted path token.</summary>
-    /// <param name="token">URL-safe token returned by the photo-tokens endpoint.</param>
+    /// <param name="token">URL-safe token returned by the token endpoint.</param>
     /// <param name="width">Optional width in pixels (1-8192).</param>
     /// <param name="cancellationToken">Request cancellation.</param>
+    [AllowPublic]
     [HttpGet("photo/{token:regex(^[[A-Za-z0-9_-]]+$)}")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
